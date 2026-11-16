@@ -50,6 +50,7 @@ import db from '../db.js';
 import { isSuppressed } from './service-email-sender.js';
 import { deadReasonFor } from './bounce-store.js';
 import { greetingFirstName } from './name-parser.js';
+import { londonNow, nextSendDay } from './keepwarm-reminders.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Schema
@@ -666,10 +667,29 @@ export function interestCounts() {
 //
 // THIRTEEN DAYS, NOT A CALENDAR FORTNIGHT. The sends land on the 1st and 3rd
 // Tuesday, which is not always fourteen days apart, and a send sometimes slips a
-// day. Thirteen days back from now covers the current round and stops just short
-// of the previous one, so a slipped send cannot accidentally silence a whole
-// fortnight.
+// day. Thirteen days back covers the current round and stops just short of the
+// previous one, so a slipped send cannot accidentally silence a whole fortnight.
+//
+// COUNTED IN WHOLE DAYS, AS AT THE SEND DAY — not back from the current minute.
+// It used to be "13 days before right now", so the Schedule card for Tuesday's
+// email showed 65 at 10:17 on the Monday and 431 at 10:19, because the clock had
+// just crossed the time the last send went out. The number on a card must not
+// depend on when somebody happens to look. Now it is "had one on or after the
+// day 13 days before the send day": Tuesday 17 Nov looks back to Wed 4 Nov
+// whatever the time, on the screen and in the real send alike, so the card is
+// the number that goes.
 const FORTNIGHT_DAYS = 13;
+
+const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+/**
+ * The day the keep-warm screens count as at: the next send day, which is today
+ * if today is one. Falls back to today if the calendar has none ahead.
+ */
+export function countAsOfDay() {
+  const today = londonNow().date;
+  return nextSendDay(today) || today;
+}
 
 /**
  * The addresses that have already had a keep-warm email this fortnight,
@@ -682,8 +702,12 @@ const FORTNIGHT_DAYS = 13;
  *
  * Cancelled, failed and suppressed rows do not count. Nobody received those, so
  * the person is still owed an email this fortnight.
+ *
+ * `asOfDay` ('YYYY-MM-DD', London) is the send day being counted for. Anything
+ * on or after the day 13 days before it counts. Defaults to today.
  */
-export function emailedThisFortnight() {
+export function emailedThisFortnight(asOfDay = null) {
+  const day = isYmd(asOfDay) ? asOfDay : londonNow().date;
   const seen = new Map();
   const rows = db.prepare(`
     SELECT lower(kr.email) AS email,
@@ -692,9 +716,9 @@ export function emailedThisFortnight() {
       JOIN keepwarm_runs r ON r.id = kr.run_id
      WHERE kr.status IN ('queued', 'sending', 'sent')
        AND r.status <> 'cancelled'
-       AND COALESCE(kr.sent_at, r.created_at) >= datetime('now', ?)
+       AND date(COALESCE(kr.sent_at, r.created_at)) >= date(?, ?)
      GROUP BY lower(kr.email)
-  `).all(`-${FORTNIGHT_DAYS} days`);
+  `).all(day, `-${FORTNIGHT_DAYS} days`);
 
   for (const row of rows) seen.set(row.email, row.at);
   return seen;
@@ -800,7 +824,8 @@ export function laneAudience(key, { q = '', draftId = null } = {}) {
 
   const { included } = buildAudience();
   const seen = interestHistory(k);
-  const already = emailedThisFortnight();
+  // As at the next send day, so the lane panel agrees with the Schedule card.
+  const already = emailedThisFortnight(countAsOfDay());
   const hadTopics = topicsHadByEmail();
 
   let rows = k === '__none'

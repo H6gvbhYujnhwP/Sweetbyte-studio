@@ -360,7 +360,9 @@ export function queueRun(draftId, { only = null, exclude = null } = {}) {
   // an hour of each other cannot happen. Read at the moment the run is queued
   // rather than when the screen was drawn, because the other lane may have gone
   // out while this page sat open.
-  const already = emailedThisFortnight();
+  // Counted as at today's date, the same whole-day rule the Schedule card used
+  // for this day — so the number on the card is the number that goes.
+  const already = emailedThisFortnight(londonNow().date);
   if (already.size) {
     recipients = recipients.filter(p => !already.has(normEmail(p.email)));
     if (!recipients.length) return { ok: false, reason: 'all_had_one' };
@@ -823,9 +825,11 @@ async function sendRun(run) {
  * What the Schedule tab shows: the run in flight if there is one, the next due
  * date, and the approved drafts lined up behind it with a projected date each.
  *
- * The counts are explicitly "who qualifies today". The real list is frozen when
- * the operator presses send, and the screen says so — a projection presented as
- * a fact is how somebody ends up surprised by who got an email.
+ * Each email's count is "who qualifies on its own send day", counted in whole
+ * days, so it does not change with the time of day somebody looks. The real
+ * list is still worked out fresh when the operator presses send, by the same
+ * rule — a projection presented as a fact is how somebody ends up surprised by
+ * who got an email.
  */
 export function schedule(limit = 10) {
   const active = activeRun();
@@ -909,8 +913,13 @@ export function schedule(limit = 10) {
     return day;
   });
 
-  // Read once for the whole queue rather than per row.
-  const alreadyEmailed = emailedThisFortnight();
+  // Who has already had one, counted as at EACH email's own send day rather
+  // than as at this minute. Read once per day, not once per row.
+  const alreadyByDay = new Map();
+  const alreadyFor = (day) => {
+    if (!alreadyByDay.has(day)) alreadyByDay.set(day, emailedThisFortnight(day));
+    return alreadyByDay.get(day);
+  };
 
   // Everybody an earlier email on the SAME DAY would reach.
   //
@@ -925,6 +934,7 @@ export function schedule(limit = 10) {
     const when = new Date(day + 'T12:00:00Z');
 
     const claimed = claimedByDay.get(day) || new Set();
+    const alreadyEmailed = alreadyFor(day);
     const reaches = whoFor(d, included, alreadyEmailed, claimed);
     for (const e of reaches) claimed.add(e);
     claimedByDay.set(day, claimed);
@@ -983,8 +993,9 @@ export function schedule(limit = 10) {
     audienceCount: included.length,
     // How many of the loop have already had their one email this fortnight, so
     // the screen can explain a headcount that is smaller than the audience
-    // instead of leaving it looking like people have gone missing.
-    hadOneThisFortnight: alreadyEmailed.size,
+    // instead of leaving it looking like people have gone missing. Counted as
+    // at the next send day, like the cards.
+    hadOneThisFortnight: alreadyFor(firstDay).size,
     slots,
     // The Tuesdays an email can be moved to, for the day picker on each row.
     // Worked out here because the calendar rule lives here; the screen should
