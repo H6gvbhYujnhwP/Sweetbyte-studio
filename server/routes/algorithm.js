@@ -90,8 +90,12 @@ async function runAnalysis() {
     // automatically. We do NOT manually handle tool_use loops for this tool.
     // Just make one call with the beta header and wait for end_turn.
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 8000,
+      // Sonnet 4.5 was retired 30 Nov 2026; Sonnet 5.5 replaces it. between_tools
+      // stops it thinking up front (4.5 never did); max_tokens up from 8000
+      // because 5.5 counts the same text as ~30% more tokens.
+      model: 'claude-sonnet-5-5',
+      max_tokens: 10500,
+      thinking: { type: 'between_tools' },
       system: ANALYST_SYSTEM_PROMPT,
       tools: [{ type: 'web_search_20250305', name: 'web_search' }],
       messages: [{

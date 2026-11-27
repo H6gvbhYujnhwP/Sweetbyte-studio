@@ -21,7 +21,11 @@ import { generateGptImage } from './openai-image.js';
 import { uploadImageToR2 } from './r2.js';
 import { buildCopyPrompt, parseVariations, normalizeCreative, ALLOWED_CTAS } from './facebook-ads-playbook.js';
 
-const COPY_MODEL = process.env.FB_ADS_COPY_MODEL || 'claude-sonnet-4-5';
+// Sonnet 4.5 was retired by Anthropic on 30 Nov 2026; Sonnet 5.5 is its direct
+// replacement. Sonnet 5.5 thinks before answering unless told not to, which
+// Sonnet 4.5 never did — thinking: between_tools keeps it answering straight
+// away, as before.
+const COPY_MODEL = process.env.FB_ADS_COPY_MODEL || 'claude-sonnet-5-5';
 
 let _client = null;
 function client() {
@@ -40,7 +44,11 @@ async function callClaude(prompt, jsonOnly = false) {
     : 'You are an expert UK direct-response Facebook ads copywriter. Follow the playbook and the client RAG exactly.';
   const resp = await client().messages.create({
     model: COPY_MODEL,
-    max_tokens: 2000,
+    // Up from 2000: Sonnet 5.5 counts the same text as ~30% more tokens.
+    max_tokens: 2600,
+    // Only for Sonnet 5.5 — another model set via FB_ADS_COPY_MODEL may not
+    // accept this setting.
+    ...(COPY_MODEL.startsWith('claude-sonnet-5-5') ? { thinking: { type: 'between_tools' } } : {}),
     system,
     messages: [{ role: 'user', content: prompt }],
   });

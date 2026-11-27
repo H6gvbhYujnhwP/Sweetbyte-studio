@@ -1,7 +1,8 @@
 /**
  * openai.js — Post generation using Claude Sonnet
  *
- * Switched from GPT-4o to Claude claude-sonnet-4-5 for better instruction-following,
+ * Switched from GPT-4o to Claude (now claude-sonnet-5-5; Sonnet 4.5 was retired
+ * 30 Nov 2026) for better instruction-following,
  * voice matching, and RAG grounding.
  *
  * Features:
@@ -431,8 +432,10 @@ For text posts and video scripts, carousel_slides must be null.`
       : userContent;
     try {
       const stream = anthropic.messages.stream({
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-5-5',
         max_tokens: 64000,
+        // Sonnet 5.5 would otherwise think before answering, which 4.5 never did.
+        thinking: { type: 'between_tools' },
         system: [
           {
             type: 'text',
@@ -452,8 +455,10 @@ For text posts and video scripts, carousel_slides must be null.`
       console.warn('[claude] Streaming with web search failed, retrying without:', err.message);
       onProgress('Generating posts from RAG (no live search)...');
       const stream = anthropic.messages.stream({
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-5-5',
         max_tokens: 64000,
+        // Sonnet 5.5 would otherwise think before answering, which 4.5 never did.
+        thinking: { type: 'between_tools' },
         system: [
           {
             type: 'text',
@@ -623,8 +628,10 @@ export async function regenerateSinglePost(post, client, opts = {}) {
   const rulesPromptBlock = renderRulesPromptBlock(rules, { failedRules });
 
   const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-5',
-    max_tokens: 3000,
+    model: 'claude-sonnet-5-5',
+    // Up from 3000: Sonnet 5.5 counts the same text as ~30% more tokens.
+    max_tokens: 3900,
+    thinking: { type: 'between_tools' },
     system: [
       {
         type: 'text',
@@ -708,8 +715,10 @@ export async function fixPost(post, scoreFeedback, suggestions = [], contentDna 
     : '';
 
   const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-5',
-    max_tokens: 2000,
+    model: 'claude-sonnet-5-5',
+    // Up from 2000: Sonnet 5.5 counts the same text as ~30% more tokens.
+    max_tokens: 2600,
+    thinking: { type: 'between_tools' },
     system: STAGE3_SYSTEM_PROMPT,
     messages: [
       {

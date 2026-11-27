@@ -29,8 +29,15 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { unwrapJsonText } from './keepwarm-engine-validator.js';
 
-const MODEL = 'claude-sonnet-4-5';
-const MAX_TOKENS = 8000;
+// Sonnet 4.5 was retired by Anthropic on 30 Nov 2026; Sonnet 5.5 is its direct
+// replacement. Sonnet 5.5 thinks before answering unless told not to, which
+// Sonnet 4.5 never did — thinking: between_tools keeps it answering straight
+// away, as before.
+//
+// MAX_TOKENS went up from 8000 because Sonnet 5.5 counts the same text as
+// about 30% more tokens; 8000 would cut off batches that used to fit.
+const MODEL = 'claude-sonnet-5-5';
+const MAX_TOKENS = 10500;
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -53,7 +60,9 @@ export function createKeepWarmModel({ label = 'model' } = {}) {
       const message = await anthropic.messages.create({
         model: MODEL,
         max_tokens: MAX_TOKENS,
-        temperature: typeof temperature === 'number' ? temperature : undefined,
+        // No temperature: Sonnet 5.5 refuses the request if one is sent. The
+        // callers still pass it; it is accepted here and deliberately unused.
+        thinking: { type: 'between_tools' },
         system,
         messages: [{ role: 'user', content: user }],
       });
