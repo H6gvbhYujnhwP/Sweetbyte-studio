@@ -1759,6 +1759,24 @@ function WriteStep({
   for (const i of pickedIdeas) byType[labelOf(keyOf(i))] = (byType[labelOf(keyOf(i))] || 0) + 1;
   const mix = Object.entries(byType).map(([label, n]) => `${n} ${label}`).join(', ');
 
+  // The rest of the batch follows the service(s) ticked, taking turns in the
+  // order they were ticked — the same split the server makes. Nothing ticked,
+  // or a General line ticked, is what brings in General IT support.
+  const fillOrder = [];
+  for (const id of picked) {
+    const i = ideas.find(x => x.id === id);
+    if (!i) continue;
+    const k = keyOf(i);
+    if (!fillOrder.includes(k)) fillOrder.push(k);
+  }
+  const fillBy = {};
+  const spare = Math.max(0, count - picked.length);
+  for (let n = 0; n < spare && fillOrder.length; n++) {
+    const label = labelOf(fillOrder[n % fillOrder.length]);
+    fillBy[label] = (fillBy[label] || 0) + 1;
+  }
+  const fillText = Object.entries(fillBy).map(([label, n]) => `${n} ${label}`).join(', ');
+
   const toggleSec = (k) => setOpenSecs(prev => {
     const next = new Set(prev);
     if (next.has(k)) next.delete(k); else next.add(k);
@@ -1802,7 +1820,7 @@ function WriteStep({
         <div style={{ fontSize: 12, marginTop: 8, color: picked.length > count ? DANGER : TERTIARY }}>
           {picked.length > count
             ? `${picked.length} lines ticked but only ${count} emails asked for — untick ${picked.length - count}, or ask for more.`
-            : `${picked.length} from your lines (${mix})${count - picked.length > 0 ? `, ${count - picked.length} General IT support from Studio's own ideas` : ''}.`}
+            : `${picked.length} from your lines (${mix})${fillText ? `, ${fillText} more from Studio's own ideas` : ''}.`}
         </div>
       )}
 

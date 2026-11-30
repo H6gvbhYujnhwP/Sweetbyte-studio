@@ -896,8 +896,11 @@ router.post('/generate', async (req, res) => {
   }
 
   // Subject lines the operator ticked. Each one becomes exactly one draft,
-  // carrying that line word for word; the rest of the batch is Studio's own
-  // ideas as before. Ticking none is the original behaviour untouched.
+  // carrying that line word for word. The rest of the batch is Studio's own
+  // ideas FOR THE SAME SERVICE as the ticked line(s) — tick a Business internet
+  // line and ask for three, and all three are Business internet. Several
+  // services ticked share the rest out in turn. Ticking none is the original
+  // behaviour untouched: all General IT support.
   const { subjects: picked, lines: pickedLines, error: pickError } = resolveIdeas((req.body || {}).subjectIds);
   if (pickError) return res.status(400).json({ error: pickError });
 
@@ -957,21 +960,59 @@ router.post('/generate', async (req, res) => {
       }
     }
 
-    // The free ones are told about the picked lines as well, so Studio does not
-    // invent a fourth email on the same joke the operator just chose.
+    // The rest of the batch. Each spare slot goes to a service the operator
+    // ticked a line for, in the order they were ticked, taking turns — so one
+    // Business internet line in a batch of three gives three Business internet
+    // emails. General IT support only fills the batch when nothing was ticked,
+    // or when a General line was. The free ones are told about the picked lines
+    // as well, so Studio does not invent another email on the same joke.
     const remaining = count - picked.length;
+    const fillOrder = [];
+    for (const { lane } of pickedLines) {
+      const key = lane || '__none';
+      if (key !== '__none' && !isLaneKey(key)) continue;
+      if (!fillOrder.includes(key)) fillOrder.push(key);
+    }
+    if (!fillOrder.length) fillOrder.push('__none');
+
+    const fillCounts = {};
+    for (let n = 0; n < remaining; n++) {
+      const key = fillOrder[n % fillOrder.length];
+      fillCounts[key] = (fillCounts[key] || 0) + 1;
+    }
+
+    const avoidAll = [...previous, ...picked.map(subject => ({ subject, angle: null }))];
     let invented = [];
-    if (remaining > 0) {
-      const batch = await generateEmails(
-        remaining,
-        [...previous, ...picked.map(subject => ({ subject, angle: null }))],
-      );
+    if (fillCounts.__none) {
+      const batch = await generateEmails(fillCounts.__none, avoidAll);
       invented = batch.drafts;
       for (const item of batch.rejected) {
         notes.push(`One email about ${item.area || 'an unnamed area'} was dropped: ${item.errors[0]}`);
       }
       if (batch.extras > 0) {
         notes.push(`The model sent ${batch.extras} more than asked for; the extras were dropped.`);
+      }
+    }
+
+    // Studio's own emails for a service, written the same way as the service
+    // card's Write button. Each new subject joins the do-not-repeat list so the
+    // three do not come back as three takes on one idea.
+    for (const lane of fillOrder.filter(k => k !== '__none')) {
+      for (let n = 0; n < (fillCounts[lane] || 0); n++) {
+        if (laneRequiresExamples(lane) && !peekNextExamples(lane).length) {
+          notes.push(`One more ${interestLabelFor(lane)} email was not written: ${noExamplesMessage(lane)}`);
+          break;
+        }
+        try {
+          const draft = await generateForInterest({
+            interestKey: lane,
+            avoid: [...avoidAll, ...laneLines.map(l => ({ subject: l.draft.subject, angle: null }))],
+            footNote: examplesFootNote(lane),
+          });
+          laneLines.push({ lane, draft });
+        } catch (err) {
+          notes.push(`One ${interestLabelFor(lane)} email could not be written: ${err.message}`);
+        }
       }
     }
 
@@ -1003,7 +1044,7 @@ router.post('/generate', async (req, res) => {
         if (frozen && ids[0]) freezeExamplesForDraft(ids[0], frozen);
         drafts.push(draft);
       } catch (err) {
-        notes.push(`Your own line "${draft.subject}" could not be saved as a ${lane} email: ${err.message}`);
+        notes.push(`"${draft.subject}" could not be saved as a ${interestLabelFor(lane)} email: ${err.message}`);
       }
     }
     if (drafts.length === 0) {
@@ -1016,7 +1057,7 @@ router.post('/generate', async (req, res) => {
       ? [`Asked for ${count}, kept ${drafts.length}.`, ...notes].join(' ')
       : (notes.length ? notes.join(' ') : null);
 
-    console.log(`[keepwarm] generated ${drafts.length} draft(s) (asked for ${count}, ${picked.length} from the operator's own lines, ${notes.length} note(s))`);
+    console.log(`[keepwarm] generated ${drafts.length} draft(s) (asked for ${count}, ${picked.length} from the operator's own lines, rest for ${fillOrder.join('/')}, ${notes.length} note(s))`);
     res.json({
       batchId,
       generated: drafts.length,
