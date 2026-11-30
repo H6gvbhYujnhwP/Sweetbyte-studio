@@ -109,6 +109,7 @@ function Button({ children, onClick, tone = 'plain', disabled, style }) {
 function Banner({ tone, children }) {
   const map = {
     bad:  { fg: DANGER, bg: DANGER_BG, bd: '#efd4d4' },
+    good: { fg: GOOD,   bg: GOOD_BG,   bd: '#c5e5d5' },
     warn: { fg: AMBER,  bg: AMBER_BG,  bd: '#eeddba' },
     info: { fg: SB.dark, bg: SB.tint,  bd: '#c6e6f2' },
   };
@@ -834,7 +835,7 @@ function NeedsExamplesNotice({ next = [], onAdd, busy, error }) {
 function ReadPanel({
   state, onClose, onChange, onSave, onStatus, saving,
   onRegenerate, regenerating, subjectHistory, onPickSubject, bodyUndo, onUndoBody, regenError,
-  onAddExamples, addingExamples, examplesError,
+  onAddExamples, addingExamples, examplesError, editNote, editError,
 }) {
   if (!state) return null;
   const { draft, preview } = state;
@@ -953,6 +954,12 @@ function ReadPanel({
             )}
             <span style={{ fontSize: 12, color: TERTIARY }}>Rewrites the email only, on the same subject line above.</span>
           </div>
+
+          {/* What the last button press did. Shown here, inside the editor —
+              the page's own message area sits behind this box, so a result
+              shown there was invisible until the editor was closed. */}
+          {editError && <Banner tone="bad">{editError}</Banner>}
+          {editNote && !editError && <Banner tone="good">{editNote}</Banner>}
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button tone="primary" disabled={saving} onClick={onSave}>
@@ -2497,6 +2504,9 @@ export default function KeepWarm() {
 
   const [open, setOpen]           = useState(null);
   const [saving, setSaving]       = useState(false);
+  // The result of the last Save / Approve / Bin pressed inside the editor.
+  const [editNote, setEditNote]   = useState(null);
+  const [editError, setEditError] = useState(null);
 
   // Regeneration is per-half, so this holds which half is running rather than
   // a plain boolean — otherwise both buttons grey out and neither says why.
@@ -3262,8 +3272,10 @@ export default function KeepWarm() {
     }
   }
 
+  // Returns true if it worked, so the editor knows whether to close.
   async function setStatus(id, status) {
     setBusyId(id);
+    setEditError(null);
     try {
       const r = await fetch(`/api/keepwarm/drafts/${id}/status`, {
         method: 'POST',
@@ -3276,12 +3288,34 @@ export default function KeepWarm() {
       // columns, so both lists are reloaded.
       await loadDrafts();
       await loadSchedule();
-      if (open && open.draft.id === id) setOpen(o => ({ ...o, draft: d.draft }));
+      await loadLaneData();
+      // The service cards at the top keep their own copy, so they are
+      // re-mounted to read again — otherwise a card kept saying "Draft ready"
+      // after the email had been approved or binned.
+      setLanesKey(k => k + 1);
+      if (open && open.draft.id === id) setOpen(o => (o ? { ...o, draft: d.draft } : o));
+      return true;
     } catch (err) {
       setError(err.message);
+      setEditError(err.message);
+      return false;
     } finally {
       setBusyId(null);
     }
+  }
+
+  // Approve or Bin pressed inside the editor. On success the editor closes, so
+  // the board underneath shows where the email went — the same as the Read
+  // view. On failure it stays open with the reason shown inside it.
+  async function statusFromEditor(id, status) {
+    const ok = await setStatus(id, status);
+    if (ok) closeEditor();
+  }
+
+  function closeEditor() {
+    setOpen(null);
+    setEditNote(null);
+    setEditError(null);
   }
 
   // Read, from any email on the Emails tab. `slot` is a Send-column slot (so
@@ -3348,6 +3382,8 @@ export default function KeepWarm() {
 
   async function openDraft(id) {
     setExamplesError(null);
+    setEditNote(null);
+    setEditError(null);
     try {
       const r = await fetch(`/api/keepwarm/drafts/${id}`);
       const d = await r.json();
@@ -3441,6 +3477,8 @@ export default function KeepWarm() {
   async function saveOpen() {
     if (!open) return;
     setSaving(true);
+    setEditNote(null);
+    setEditError(null);
     try {
       const r = await fetch(`/api/keepwarm/drafts/${open.draft.id}`, {
         method: 'PUT',
@@ -3455,8 +3493,16 @@ export default function KeepWarm() {
         ...(d.needsExamples !== undefined ? { needsExamples: d.needsExamples, nextExamples: d.nextExamples } : {}),
       }));
       await loadDrafts();
+      await loadSchedule();
+      await loadLaneData();
+      setLanesKey(k => k + 1);
+      // Saving an approved email puts it back to "Not reviewed", so say so.
+      setEditNote(open.draft.status === 'approved'
+        ? 'Saved. Approve it again when you are happy — saving an edit takes the approval off.'
+        : 'Saved.');
     } catch (err) {
       setError(err.message);
+      setEditError(`Not saved: ${err.message}`);
     } finally {
       setSaving(false);
     }
@@ -3834,8 +3880,10 @@ export default function KeepWarm() {
       <ReadPanel
         state={open}
         saving={saving}
-        onClose={() => setOpen(null)}
-        onChange={(patch) => setOpen(o => {
+        onClose={closeEditor}
+        editNote={editNote}
+        editError={editError}
+        onChange={(patch) => { setEditNote(null); setOpen(o => {
           // bodyText is the editable plain-text form and lives beside the draft,
           // not on it — the draft row holds the styled HTML the server built.
           const { bodyText, ...onDraft } = patch;
@@ -3844,9 +3892,9 @@ export default function KeepWarm() {
             ...(bodyText !== undefined ? { bodyText } : {}),
             draft: { ...o.draft, ...onDraft },
           };
-        })}
+        }); }}
         onSave={saveOpen}
-        onStatus={setStatus}
+        onStatus={statusFromEditor}
         onRegenerate={regenerate}
         regenerating={regenerating}
         regenError={regenError}
