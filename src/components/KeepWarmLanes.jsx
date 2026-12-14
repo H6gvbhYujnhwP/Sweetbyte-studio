@@ -197,7 +197,10 @@ function Disclosure({ title, children }) {
 // email has been written for it yet. The Write button sits on the card rather
 // than inside the panel so that writing nine emails is nine presses in one
 // place, without opening and closing nine panels.
-function LaneCard({ label, count, selected, muted, dashed, draft, busy, onSelect, onWrite }) {
+// `count` is how many are ticked in WorkTrackr for this service (the big
+// number). `due` is how many of them are due this topic on the next send —
+// somebody ticked for two services alternates, so it can be lower.
+function LaneCard({ label, count, due = null, selected, muted, dashed, draft, busy, onSelect, onWrite }) {
   const status = draft
     ? (draft.status === 'approved' ? 'Approved, queued'
       : draft.status === 'sent'    ? 'Already sent'
@@ -227,8 +230,13 @@ function LaneCard({ label, count, selected, muted, dashed, draft, busy, onSelect
         <div style={{ fontSize: 24, fontWeight: 600, color: muted ? MUTED : TEXT, lineHeight: 1.2 }}>
           {count}
         </div>
-        <div style={{ fontSize: 14, color: muted ? MUTED : TEXT, margin: '2px 0 8px' }}>
+        <div style={{ fontSize: 14, color: muted ? MUTED : TEXT, margin: '2px 0 0' }}>
           {label}
+        </div>
+        <div style={{ fontSize: 12, color: MUTED, margin: '2px 0 8px' }}>
+          {due === null
+            ? (muted ? 'nothing ticked' : '\u00a0')
+            : `ticked in WorkTrackr · ${due} due next send`}
         </div>
       </button>
 
@@ -947,7 +955,8 @@ export default function KeepWarmLanes({ selected, onSelect, onOpenDraft, onDraft
           <LaneCard
             key={key}
             label={label}
-            count={data.counts?.[key] ?? 0}
+            count={data.ticked?.[key] ?? 0}
+            due={data.counts?.[key] ?? 0}
             selected={selected === key}
             draft={data.drafts?.[key] || null}
             busy={writing === key}

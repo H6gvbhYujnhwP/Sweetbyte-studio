@@ -296,10 +296,9 @@ function laneOf(included, interest) {
   const nextFor = p => nextTopicFor(p.interests, had.get(normEmail(p.email)));
 
   if (key === '__none') {
-    // The general email, which is also where somebody lands once they have had
-    // every topic they are ticked for. They carry on hearing from Sweetbyte
-    // rather than dropping out of the programme.
-    return included.filter(p => !(p.interests || []).length || nextFor(p) === null);
+    // The general email: people with nothing ticked. Ticked topics go round
+    // every fortnight now, so nobody with a tick lands here.
+    return included.filter(p => !(p.interests || []).length);
   }
   return included.filter(p => (p.interests || []).includes(key) && nextFor(p) === key);
 }

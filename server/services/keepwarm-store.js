@@ -610,14 +610,11 @@ export function interestCounts() {
 
     if (!list.length) { none += 1; continue; }
 
+    // Topics now go round, so somebody with a tick always has a next topic and
+    // never falls to the general email. noneFromRotation stays in the reply
+    // (always 0) so nothing reading it breaks.
     const next = nextTopicFor(list, hadTopics.get(String(person.email || '').toLowerCase()));
-    if (next === null) {
-      // Every topic they are ticked for has been sent, so they fall back to the
-      // general IT support email rather than going quiet.
-      none += 1;
-      noneFromRotation += 1;
-      continue;
-    }
+    if (next === null) { none += 1; continue; }
     if (next in counts) counts[next] += 1;
   }
 
@@ -752,29 +749,30 @@ export function interestHistory(key) {
 }
 
 /**
- * Which lane topics each person has already been sent, as a Map of address to a
- * Set of interest keys.
+ * Which lane topics each person has been sent, and when they last had each one,
+ * as a Map of address to a Map of interest key -> last sent time.
  *
  * One query for the whole screen rather than one per lane. Read from the send
  * history, which is enough on its own: every run names its draft and every lane
  * draft names its lane, so no extra table is needed to remember who has had
- * what.
+ * what. The time is kept so the rotation can tell which topic is longest ago.
  */
 export function topicsHadByEmail() {
   const had = new Map();
   const rows = db.prepare(`
-    SELECT DISTINCT lower(kr.email) AS email, d.interest AS interest
+    SELECT lower(kr.email) AS email, d.interest AS interest, MAX(kr.sent_at) AS last_at
       FROM keepwarm_recipients kr
       JOIN keepwarm_runs   r ON r.id = kr.run_id
       JOIN keepwarm_drafts d ON d.id = r.draft_id
      WHERE kr.status = 'sent'
        AND d.interest IS NOT NULL
        AND d.interest <> '__none'
+     GROUP BY lower(kr.email), d.interest
   `).all();
 
   for (const row of rows) {
-    if (!had.has(row.email)) had.set(row.email, new Set());
-    had.get(row.email).add(row.interest);
+    if (!had.has(row.email)) had.set(row.email, new Map());
+    had.get(row.email).set(row.interest, row.last_at || '');
   }
   return had;
 }
@@ -782,27 +780,41 @@ export function topicsHadByEmail() {
 /**
  * The one topic a person is due next.
  *
- * ONE TOPIC PER PERSON PER FORTNIGHT, WORKED THROUGH IN ORDER, NEVER REPEATED.
- * Ticked for Website and Custom apps, they get Website first because Website
- * comes first in INTEREST_KEYS — not because of which lane happened to be sent
- * first, and not because of the order the tags were tapped in WorkTrackr. That
- * is the whole point: without it, the order the operator presses Send silently
- * decides everybody's rotation, and pressing the buttons in a different order
- * next fortnight would quietly change who gets what.
+ * ONE TOPIC PER PERSON PER FORTNIGHT, GOING ROUND AND ROUND.
+ * Billy's decision (Dec 2026): somebody ticked in WorkTrackr keeps getting a
+ * fresh email about what they are ticked for every fortnight, for as long as
+ * they are ticked. They never drop to the general email just because they have
+ * had each topic once.
  *
- * Null means they have had every topic they are ticked for. Those people drop
- * back to the general IT support email rather than going quiet — Billy's
- * decision, so that nobody ticked for two topics ends up hearing less from
- * Sweetbyte than somebody ticked for none.
+ *   1. Any ticked topic they have never had comes first, in INTEREST_KEYS order.
+ *   2. Once they have had them all, the one they had longest ago comes next
+ *      (ties broken by INTEREST_KEYS order).
+ *
+ * So one tick means that topic every fortnight; two ticks alternate; three go
+ * round in turn. The order the operator presses Send never decides it.
+ *
+ * Null only when they have nothing ticked — those people are on the general
+ * IT support email.
  */
 export function nextTopicFor(interests, had) {
   // `interests` is already held in INTEREST_KEYS order — normaliseInterests()
-  // sorts it on the way in, precisely so this function has one answer rather
-  // than an answer that depends on tap order.
-  for (const key of (interests || [])) {
+  // sorts it on the way in, so the answer never depends on tap order.
+  const list = interests || [];
+  if (!list.length) return null;
+
+  for (const key of list) {
     if (!had || !had.has(key)) return key;
   }
-  return null;
+
+  // Had every one at least once: the longest-ago goes next. A strict "<" keeps
+  // the earlier key on a tie, which is INTEREST_KEYS order.
+  let pick = list[0];
+  let pickAt = String(had.get(pick) || '');
+  for (const key of list.slice(1)) {
+    const at = String(had.get(key) || '');
+    if (at < pickAt) { pick = key; pickAt = at; }
+  }
+  return pick;
 }
 
 /**
@@ -908,10 +920,11 @@ export function laneAudience(key, { q = '', draftId = null } = {}) {
         // Somebody who has had their fortnight's email cannot be sent another
         // one whatever the tick says, so the tick is forced off rather than
         // shown ticked next to a send that would skip them.
-        // Three separate things have to be true before a tick means anything:
-        // it is this person's turn for this topic, they have not had this topic
-        // before, and they have not already had their one email this fortnight.
-        ticked: (hadOne || !mine) ? false : (skips ? !skips.has(email) : !seenAt),
+        // Two things have to be true before a tick means anything: it is this
+        // person's turn for this topic, and they have not already had their one
+        // email this fortnight. Having had this topic before no longer unticks
+        // them — topics go round every fortnight, with a fresh email each time.
+        ticked: (hadOne || !mine) ? false : (skips ? !skips.has(email) : true),
         lockedOut: Boolean(hadOne) || !mine,
       };
     }),
