@@ -619,9 +619,16 @@ export function interestCounts() {
   }
 
   // The draft standing against each lane, if there is one, so the card can say
-  // "Draft ready" instead of "No draft yet". Newest first and rejected ones
-  // ignored: binning a lane draft is how you ask for another one, so a binned
-  // draft must not leave the card looking occupied.
+  // "Draft ready" instead of "No draft yet". Rejected ones ignored: binning a
+  // lane draft is how you ask for another one, so a binned draft must not leave
+  // the card looking occupied.
+  //
+  // WHAT IS WAITING BEATS WHAT HAS GONE. An approved email comes first, then an
+  // unapproved draft, and only then the last one sent. It used to be simply the
+  // newest written, so an approved Website email written before the one that
+  // went out on 1 Dec showed the card as "Already sent" while it sat queued for
+  // the next Tuesday — and the card invited writing a second one. Within each
+  // status the newest wins.
   const laneDrafts = {};
   for (const row of db.prepare(`
     SELECT id, subject, status, created_at, interest
@@ -629,7 +636,8 @@ export function interestCounts() {
      WHERE deleted_at IS NULL
        AND interest IS NOT NULL
        AND status IN ('draft', 'approved', 'sent')
-     ORDER BY created_at DESC
+     ORDER BY CASE status WHEN 'approved' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
+              created_at DESC
   `).all()) {
     if (!laneDrafts[row.interest]) {
       laneDrafts[row.interest] = {
